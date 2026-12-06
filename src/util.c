@@ -487,22 +487,25 @@ jv jq_util_input_next_input(jq_util_input_state *state) {
     if (state->parser == NULL) {
       // Raw input
       is_last = jq_util_input_read_more(state);
-      if (state->buf_valid_len == 0)
-        continue;
       if (jv_is_valid(state->slurped)) {
         // Slurped raw input
-        state->slurped = jv_string_concat(state->slurped, jv_string_sized(state->buf, state->buf_valid_len));
+        if (state->buf_valid_len > 0)
+          state->slurped = jv_string_concat(state->slurped, jv_string_sized(state->buf, state->buf_valid_len));
       } else {
-        if (!jv_is_valid(value))
-          value = jv_string("");
-        if (state->buf[state->buf_valid_len-1] == '\n') {
-          // whole line
-          state->buf[state->buf_valid_len-1] = 0;
-          return jv_string_concat(value, jv_string_sized(state->buf, state->buf_valid_len-1));
+        if (state->buf_valid_len > 0) {
+          if (!jv_is_valid(value))
+            value = jv_string("");
+          if (state->buf[state->buf_valid_len-1] == '\n') {
+            // whole line
+            state->buf[state->buf_valid_len-1] = 0;
+            return jv_string_concat(value, jv_string_sized(state->buf, state->buf_valid_len-1));
+          }
+          value = jv_string_concat(value, jv_string_sized(state->buf, state->buf_valid_len));
+          state->buf[0] = '\0';
+          state->buf_valid_len = 0;
         }
-        value = jv_string_concat(value, jv_string_sized(state->buf, state->buf_valid_len));
-        state->buf[0] = '\0';
-        state->buf_valid_len = 0;
+        if (jv_is_valid(value) && (!state->current_input || feof(state->current_input)))
+          return value;
       }
     } else {
       if (jv_parser_remaining(state->parser) == 0) {

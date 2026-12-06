@@ -89,6 +89,50 @@ $VALGRIND $Q $JQ -ne '[inputs] == [1,2]' $d/noeol4.json $d/noeol2.json
 ## Test that a file read from stdin is not fused with the next one (#3758)
 printf '1' | $VALGRIND $Q $JQ -ne '[inputs] == [1,2]' - $d/noeol2.json
 
+## Test that raw input terminates lines at EOF across multiple files (#2374)
+printf 'Line 1\nLine 2\nLine 3' > $d/raw1
+printf 'Line 4\nLine 5' > $d/raw2
+: > $d/raw_empty
+printf 'Line 6\n' > $d/raw3
+printf 'Line 7' > $d/raw4
+$VALGRIND $Q $JQ -Rne --arg a "$d/raw1" --arg b "$d/raw2" --arg c "$d/raw3" --arg e "$d/raw4" '
+  reduce inputs as $line ({}; .[input_filename] += [[input_line_number, $line]]) == {
+    ($a): [[1, "Line 1"], [2, "Line 2"], [3, "Line 3"]],
+    ($b): [[1, "Line 4"], [2, "Line 5"]],
+    ($c): [[1, "Line 6"]],
+    ($e): [[1, "Line 7"]]
+  }
+' $d/raw1 $d/raw2 $d/raw_empty $d/raw3 $d/raw4
+
+# Buffer-sized last line without trailing newline is not fused with the next file
+printf 'first\n%4091s' '' > $d/raw_buf
+$VALGRIND $Q $JQ -Rne --arg buf "$d/raw_buf" --arg b "$d/raw2" '
+  [inputs | [input_filename, input_line_number, length]] == [
+    [$buf, 1, 5], [$buf, 2, 4091], [$b, 1, 6], [$b, 2, 6]
+  ]
+' $d/raw_buf $d/raw2
+
+# Stdin without trailing newline is not fused with the next file
+printf 'fromstdin' | $VALGRIND $Q $JQ -Rne --arg e "$d/raw4" '
+  [inputs | [input_filename, input_line_number, .]] == [
+    ["<stdin>", 1, "fromstdin"], [$e, 1, "Line 7"]
+  ]
+' - $d/raw4
+
+# BOM-only raw file emits nothing and does not fuse surrounding files
+printf '\357\273\277' > $d/raw_bom_empty
+printf '\357\273\277hi' > $d/raw_bom
+$VALGRIND $Q $JQ -Rne '[inputs] == ["hi", "Line 7"]' $d/raw_bom_empty $d/raw_bom $d/raw4
+
+# Slurped raw input (-sR) still concatenates all files into a single string
+printf 'foo\n' > $d/slurp1
+printf 'bar' > $d/slurp2
+printf 'baz1\nbaz2\n' > $d/slurp3
+printf 'xyz' > $d/slurp4
+printf 'hello' > $d/slurp5
+$VALGRIND $Q $JQ -sRe '. == "foo\nbarbaz1\nbaz2\nxyzhello"' $d/slurp1 $d/slurp2 $d/slurp3 $d/slurp4 $d/slurp5
+$VALGRIND $Q $JQ -sRne '[inputs] == ["foo\nbarbaz1\nbaz2\nxyzhello"]' $d/slurp1 $d/slurp2 $d/slurp3 $d/slurp4 $d/slurp5
+
 ## Test that --run-tests reports failures (#2765)
 cat > $d/passing.test <<'EOF'
 .
