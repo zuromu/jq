@@ -1169,6 +1169,15 @@ if ! $msys && ! $mingw; then
     echo "strftime or strftimelocal are not pure functions"
     exit 1
   fi
+
+  # strptime %z returns UTC regardless of host TZ, including across DST folds (#2195)
+  for tz in UTC Asia/Tokyo America/New_York Asia/Kolkata; do
+    if ! r=$(TZ="$tz" $JQ -nc '["2020-10-15T17:30:00-0400","2020-10-15T17:30:00+0000","2020-11-01T01:30:00-0400","2020-11-01T01:30:00-0500" | strptime("%FT%T%z") | (., mktime)]') \
+      || [ "$r" != '[[2020,9,15,21,30,0,4,288],1602797400,[2020,9,15,17,30,0,4,288],1602783000,[2020,10,1,5,30,0,0,305],1604208600,[2020,10,1,6,30,0,0,305],1604212200]' ]; then
+      echo "strptime(\"%FT%T%z\") failed for TZ=$tz: $r"
+      exit 1
+    fi
+  done
 fi
 
 # Test ARG_NEWCLOSURE overflow protection (issue #3458)

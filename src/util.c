@@ -698,7 +698,7 @@ fromzone(const unsigned char **bp, struct tm *tm, int mandatory)
     return 1;
 }
 
-char* strptime(const char *buf, const char *fmt, struct tm *tm)
+char* jq_strptime(const char *buf, const char *fmt, struct tm *tm, long *gmtoff)
 {
     unsigned char c;
     const unsigned char *bp, *ep, *zname;
@@ -780,8 +780,8 @@ literal:
             LEGAL_ALT(0);
 
 recurse:
-            bp = (const unsigned char *)strptime((const char *)bp,
-                                new_fmt, tm);
+            bp = (const unsigned char *)jq_strptime((const char *)bp,
+                                new_fmt, tm, gmtoff);
             LEGAL_ALT(ALT_E);
             continue;
 
@@ -795,8 +795,8 @@ recurse:
             state |= S_MON | S_MDAY | S_YEAR;
             const int year = split_year ? tm->tm_year : 0;
 
-            bp = (const unsigned char *)strptime((const char *)bp,
-                                new_fmt, tm);
+            bp = (const unsigned char *)jq_strptime((const char *)bp,
+                                new_fmt, tm, gmtoff);
             LEGAL_ALT(ALT_E);
             tm->tm_year += year;
             if (split_year && tm->tm_year % (2000 - TM_YEAR_BASE) <= 68)
@@ -1056,6 +1056,8 @@ recurse:
                 if (!delim(*bp))
                     goto namedzone;
                 tm->tm_isdst = 0;
+                if (gmtoff)
+                    *gmtoff = 0;
 #ifdef TM_GMTOFF
                 tm->TM_GMTOFF = 0;
 #endif
@@ -1077,16 +1079,18 @@ namedzone:
                 if (delim(bp[1]) &&
                     ((*bp >= 'A' && *bp <= 'I') ||
                      (*bp >= 'L' && *bp <= 'Y'))) {
-#ifdef TM_GMTOFF
                     /* Argh! No 'J'! */
                     if (*bp >= 'A' && *bp <= 'I')
-                        tm->TM_GMTOFF =
-                            (int)*bp - ('A' - 1);
+                        offs = (int)*bp - ('A' - 1);
                     else if (*bp >= 'L' && *bp <= 'M')
-                        tm->TM_GMTOFF = (int)*bp - 'A';
-                    else if (*bp >= 'N' && *bp <= 'Y')
-                        tm->TM_GMTOFF = 'M' - (int)*bp;
-                    tm->TM_GMTOFF *= SECSPERHOUR;
+                        offs = (int)*bp - 'A';
+                    else
+                        offs = 'M' - (int)*bp;
+                    offs *= SECSPERHOUR;
+                    if (gmtoff)
+                        *gmtoff = offs;
+#ifdef TM_GMTOFF
+                    tm->TM_GMTOFF = offs;
 #endif
 #ifdef TM_ZONE
                     tm->TM_ZONE = NULL; /* XXX */
@@ -1115,6 +1119,8 @@ namedzone:
                     goto loadzone;
                 ep = find_string(bp, &i, nast, NULL, 4);
                 if (ep != NULL) {
+                    if (gmtoff)
+                        *gmtoff = (-5 - i) * SECSPERHOUR;
 #ifdef TM_GMTOFF
                     tm->TM_GMTOFF = (-5 - i) * SECSPERHOUR;
 #endif
@@ -1127,6 +1133,8 @@ namedzone:
                 ep = find_string(bp, &i, nadt, NULL, 4);
                 if (ep != NULL) {
                     tm->tm_isdst = 1;
+                    if (gmtoff)
+                        *gmtoff = (-4 - i) * SECSPERHOUR;
 #ifdef TM_GMTOFF
                     tm->TM_GMTOFF = (-4 - i) * SECSPERHOUR;
 #endif
@@ -1157,8 +1165,11 @@ loadzone:
                 /*
                  * The hard way, load the zone!
                  */
-                if (fromzone(&bp, tm, mandatory))
+                if (fromzone(&bp, tm, mandatory)) {
+                    if (gmtoff)
+                        *gmtoff = 0;
                     continue;
+                }
                 goto out;
             }
             offs = 0;
@@ -1201,6 +1212,8 @@ out:
             if (neg)
                 offs = -offs;
             tm->tm_isdst = 0;	/* XXX */
+            if (gmtoff)
+                *gmtoff = offs;
 #ifdef TM_GMTOFF
             tm->TM_GMTOFF = offs;
 #endif
@@ -1288,6 +1301,11 @@ out:
     }
 
     return (char*)bp;
+}
+
+char* strptime(const char *buf, const char *fmt, struct tm *tm)
+{
+    return jq_strptime(buf, fmt, tm, NULL);
 }
 
 

@@ -1670,6 +1670,79 @@ static void set_tm_yday(struct tm *tm) {
   tm->tm_yday = yday;
 }
 
+static int is_leap_year(long long year) {
+  return (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0));
+}
+
+static int days_in_month(long long year, int mon) {
+  static const int mdays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  if (mon == 1 && is_leap_year(year))
+    return 29;
+  return mdays[mon];
+}
+
+/*
+ * Convert a parsed broken-down time to UTC by subtracting gmtoff (seconds east
+ * of UTC). Resets tm_wday and tm_yday to their sentinels whenever the date
+ * changes so they are recomputed for the UTC date.
+ */
+static void apply_tm_gmtoff(struct tm *tm, long gmtoff) {
+  if (gmtoff == 0)
+    return;
+
+  long long secs = (long long)tm->tm_hour * 3600 +
+                   (long long)tm->tm_min * 60 +
+                   (long long)tm->tm_sec -
+                   (long long)gmtoff;
+  long long day_delta = secs / 86400;
+  long long rem = secs % 86400;
+  if (rem < 0) {
+    rem += 86400;
+    day_delta--;
+  }
+
+  tm->tm_hour = (int)(rem / 3600);
+  tm->tm_min = (int)((rem % 3600) / 60);
+  tm->tm_sec = (int)(rem % 60);
+
+  if (day_delta != 0 && tm->tm_mon >= 0 && tm->tm_mon <= 11 && tm->tm_mday >= 1) {
+    long long year = (long long)tm->tm_year + 1900;
+    int mon = tm->tm_mon;
+    int mday = tm->tm_mday;
+
+    while (day_delta > 0) {
+      mday++;
+      if (mday > days_in_month(year, mon)) {
+        mday = 1;
+        mon++;
+        if (mon > 11) {
+          mon = 0;
+          year++;
+        }
+      }
+      day_delta--;
+    }
+    while (day_delta < 0) {
+      mday--;
+      if (mday < 1) {
+        mon--;
+        if (mon < 0) {
+          mon = 11;
+          year--;
+        }
+        mday = days_in_month(year, mon);
+      }
+      day_delta++;
+    }
+
+    tm->tm_year = (int)(year - 1900);
+    tm->tm_mon = mon;
+    tm->tm_mday = mday;
+    tm->tm_wday = 8;
+    tm->tm_yday = 367;
+  }
+}
+
 static jv f_strptime(jq_state *jq, jv a, jv b) {
   if (jv_get_kind(a) != JV_KIND_STRING || jv_get_kind(b) != JV_KIND_STRING) {
     return ret_error2(a, b, jv_string("strptime/1 requires string inputs and arguments"));
@@ -1683,11 +1756,24 @@ static jv f_strptime(jq_state *jq, jv a, jv b) {
 
   const char *input = jv_string_value(a);
   const char *fmt = jv_string_value(b);
+  long gmtoff = 0;
+#ifndef HAVE_STRPTIME
+  const char *end = jq_strptime(input, fmt, &tm, &gmtoff);
+#else
   const char *end = strptime(input, fmt, &tm);
+#endif
   if (end == NULL || (*end != '\0' && !isspace((unsigned char)*end))) {
     return ret_error2(a, b, jv_string_fmt("date \"%s\" does not match format \"%s\"", input, fmt));
   }
   jv_free(b);
+#ifdef HAVE_STRPTIME
+#if defined(HAVE_TM_TM_GMT_OFF)
+  gmtoff = tm.tm_gmtoff;
+#elif defined(HAVE_TM___TM_GMT_OFF)
+  gmtoff = tm.__tm_gmtoff;
+#endif
+#endif
+  apply_tm_gmtoff(&tm, gmtoff);
   /*
    * This is OS X or some *BSD whose strptime() is just not that
    * helpful!

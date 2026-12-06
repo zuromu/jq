@@ -84,6 +84,7 @@ const void *_jq_memmem(const void *haystack, size_t haystacklen,
 
 #ifndef HAVE_STRPTIME
 char* strptime(const char *buf, const char *fmt, struct tm *tm);
+char* jq_strptime(const char *buf, const char *fmt, struct tm *tm, long *gmtoff);
 #endif
 
 #endif /* UTIL_H */
