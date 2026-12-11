@@ -534,6 +534,12 @@ static pfunc check_literal(struct jv_parser* p) {
   } else {
     // FIXME: better parser
     p->tokenbuf[p->tokenpos] = 0;
+    // RFC 8259 requires at least one digit after a decimal point, but
+    // strtod() and decNumber accept a trailing one (e.g. "23.").
+    for (int i=0; i<p->tokenpos; i++)
+      if (p->tokenbuf[i] == '.' &&
+          !(p->tokenbuf[i+1] >= '0' && p->tokenbuf[i+1] <= '9'))
+        return "Invalid numeric literal";
 #ifdef USE_DECNUM
     jv number = jv_number_with_literal(p->tokenbuf);
     if (jv_get_kind(number) == JV_KIND_INVALID) {

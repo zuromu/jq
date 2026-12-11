@@ -2678,6 +2678,11 @@ true
 "Invalid numeric literal at EOF at line 1, column 8 (while parsing 'NaN10000')"
 "Invalid numeric literal at EOF at line 1, column 9 (while parsing 'NaN100000')"
 
+# a decimal point must be followed by a digit
+"23." | try fromjson catch .
+null
+"Invalid numeric literal at EOF at line 1, column 3 (while parsing '23.')"
+
 # calling input/0, or debug/0 in a test doesn't crash jq
 
 try input catch .
